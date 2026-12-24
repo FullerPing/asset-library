@@ -34,7 +34,7 @@ export function Settings({ info, onClose, say }: { info: Overview; onClose: () =
           <legend>Blender</legend>
           {info.blender ? (
             <label><input type="checkbox" checked={linked} onChange={() => setLinked(!linked)} />
-              <span><b>Send to any open Blender</b>Adds a small startup script to Blender. Without it, Send to Blender opens its own Blender window and keeps using that one.</span></label>
+              <span><b>Send to any open Blender</b>Adds a small startup script to every Blender version. With several open, you choose which one gets the assets. Without it, Send to Blender opens its own window and keeps using that one.</span></label>
           ) : <p className="hint">Blender wasn't found. Install it and restart to send assets to it and preview .blend files.</p>}
         </fieldset>
         <fieldset>

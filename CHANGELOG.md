@@ -2,6 +2,9 @@
 
 ## 0.4.3
 
+- With several Blenders open, you choose which one gets the assets.
+- Projects can be renamed. The folder on disk keeps its name.
+- "Send to any open Blender" now covers every installed Blender version.
 - Dragging files or folders in now always copies them into the managed library. "Add folder" tracks a folder where it is.
 - Fixed: removing a folder, or putting a split file back together, didn't wait for confirmation.
 - Fixed: tags could be lost when files or texture folders were moved or renamed.

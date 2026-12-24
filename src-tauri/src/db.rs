@@ -107,6 +107,10 @@ pub fn init(db: &Connection) -> Res<()> {
         )
         .map_err(err)?;
     }
+    if version < 5 {
+        // The user's own name for a project. The folder on disk keeps its name.
+        db.execute_batch("BEGIN; ALTER TABLE roots ADD COLUMN label TEXT; PRAGMA user_version = 5; COMMIT;").map_err(err)?;
+    }
     Ok(())
 }
 
@@ -326,6 +330,12 @@ pub fn query(db: &Connection, q: &Query) -> Res<Page> {
     let mut st = db.prepare(&sql).map_err(err)?;
     let items = st.query_map(params_from_iter(args.iter()), row).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     Ok(Page { total, items })
+}
+
+/// Gives a project the user's own name, or its folder's name back when empty.
+pub fn rename_root(db: &Connection, id: i64, name: &str) -> Res<()> {
+    let name = name.trim();
+    db.execute("UPDATE roots SET label = ?1 WHERE id = ?2", params![(!name.is_empty()).then_some(name), id]).map(|_| ()).map_err(err)
 }
 
 pub fn set_tags(db: &mut Connection, id: i64, tags: &[String]) -> Res<()> {

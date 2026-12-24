@@ -438,3 +438,14 @@ fn dragging_a_model_takes_the_files_it_refers_to() {
     fs::write(d.join("m.mtl"), "newmtl a\nmap_Kd wood grain.png\nbump -bm 1 tex/c.png\n").unwrap();
     assert_eq!(crate::companions::with_model(&d.join("m.obj")), [d.join("m.obj"), d.join("wood grain.png"), d.join("tex"), d.join("m.mtl")]);
 }
+
+#[test]
+fn a_project_can_be_renamed_and_named_back() {
+    let mut c = new_db();
+    let id = scan::add_root(&mut c, Path::new("C:\\work\\assets"), false).unwrap();
+    let label = |c: &Connection| -> Option<String> { c.query_row("SELECT label FROM roots", [], |r| r.get(0)).unwrap() };
+    db::rename_root(&c, id, "  Dungeon game ").unwrap();
+    assert_eq!(label(&c).as_deref(), Some("Dungeon game"));
+    db::rename_root(&c, id, " ").unwrap();
+    assert_eq!(label(&c), None);
+}

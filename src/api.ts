@@ -18,7 +18,8 @@ export interface Count { name: string; count: number }
 export interface MapFile { id: number; path: string; kind: string; width: number | null; height: number | null }
 export interface SplitInfo { id: number; name: string; state: string | null; units: string; plan: string }
 export interface Cover { id: number; thumb: number; hue: number | null; sat: number | null }
-export interface Root { id: number; path: string; managed: boolean; count: number; available: boolean; aiSkip: boolean; kinds: Partial<Record<Kind, number>>; cover: Cover | null }
+export interface Root { id: number; path: string; managed: boolean; name: string | null; count: number; available: boolean; aiSkip: boolean; kinds: Partial<Record<Kind, number>>; cover: Cover | null }
+export interface BlenderWindow { id: number; name: string; detail: string }
 export interface SentItem { name: string; kind: Kind; files: { path: string; kind: string; alpha?: boolean }[] }
 export interface Overview {
   kinds: Count[]; styles: Count[]; tags: Count[]; roots: Root[]; previews: number; favorites: number; review: number; pending: number; scanning: boolean;
@@ -35,13 +36,15 @@ export const api = {
   get: (id: number) => invoke<Asset>("get_asset", { id }),
   add: (paths: string[], copy: boolean) => invoke<void>("add_paths", { paths, copy }),
   removeRoot: (id: number) => invoke<void>("remove_root", { id }),
+  renameRoot: (id: number, name: string) => invoke<void>("rename_root", { id, name }),
   rescan: () => invoke<void>("rescan"),
   saveLibrary: (managedDir: string) => invoke<void>("save_library", { managedDir }),
   setTags: (id: number, tags: string[]) => invoke<void>("set_tags", { id, tags }),
   setStyle: (id: number, style: string) => invoke<void>("set_style", { id, style }),
   addTags: (ids: number[], tags: string[]) => invoke<void>("add_tags", { ids, tags }),
   setFavorite: (ids: number[], on: boolean) => invoke<void>("set_favorite", { ids, on }),
-  send: (items: SentItem[]) => invoke<boolean>("send_to_blender", { items }),
+  blenders: () => invoke<BlenderWindow[]>("blender_windows"),
+  send: (items: SentItem[], target: number | null) => invoke<boolean>("send_to_blender", { items, target }),
   linkBlender: (on: boolean) => invoke<void>("link_blender", { on }),
   saveAi: (on: boolean, key: string | null, skip: number[]) => invoke<void>("save_ai", { on, key, skip }),
   setPreview: (id: number, preview: boolean) => invoke<void>("set_preview", { id, preview }),
@@ -89,7 +92,8 @@ export function headline(a: Asset): string {
 
 export const KINDS: [Kind, string][] = [["model", "Models"], ["material", "Materials"], ["image", "Images"], ["audio", "Sounds"]];
 /** Many projects call this folder "assets" or "art", so those are shown with the project's name. */
-export const folderName = (r: { path: string; managed: boolean }) => {
+export const folderName = (r: { path: string; managed: boolean; name: string | null }) => {
+  if (r.name) return r.name;
   if (r.managed) return "Managed library";
   const parts = r.path.split("\\").filter(Boolean);
   let end = parts.length - 1;

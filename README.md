@@ -9,9 +9,9 @@ A Windows desktop app for browsing your game assets: 3D models, materials, image
 - **Browse folders where they are.** Add folder keeps track of files without moving them, and picks up changes by itself.
 - **Or collect them.** Drag files or folders in to copy them into one managed library. Your originals aren't changed.
 - **See before you open.** Previews models (`glb`, `gltf`, `fbx`, `obj`, `blend`), images (including `tga`, `hdr`, `exr`) and audio.
-- **Find things.** Search names, folders and tags, filter by size and style, keep favorites.
+- **Find things.** Search names, folders and tags, filter by size and style, keep favorites, rename projects.
 - **Tidy up packs.** A file holding many objects can be split into separate entries, and texture maps are grouped into materials.
-- **Use them.** Send assets to Blender, or drag them out into other apps.
+- **Use them.** Send assets to Blender (choosing which, if several are open), or drag them out into other apps.
 - **Optional AI.** Style and tag suggestions from Google Gemini.
 
 | Models | Materials |

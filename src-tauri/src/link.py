@@ -174,13 +174,33 @@ def view():
     return {"window": windows[0]}
 
 
+def describe():
+    """Keeps this Blender's open file up to date with what Asset Library shows when choosing."""
+    marker = getattr(sys, KEY, None)
+    if not marker:
+        return
+    count = len(bpy.data.objects)
+    text = "%s\nBlender %d.%d, %d object%s" % (os.path.basename(bpy.data.filepath) or "Unsaved file", *bpy.app.version[:2], count, "" if count == 1 else "s")
+    if text != getattr(sys, KEY + "_text", None):
+        marker.seek(0)
+        marker.truncate()
+        marker.write(text)
+        marker.flush()
+        setattr(sys, KEY + "_text", text)
+
+
 def tick():
     global FRESH
+    describe()
     try:
         jobs = sorted(n for n in os.listdir(INBOX) if n.endswith(".json"))
     except OSError:
         return 2.0
     for name in jobs:
+        # A job can be addressed to one Blender, as <time>-<process id>.json.
+        target = name[:-5].partition("-")[2]
+        if target and target != str(os.getpid()):
+            continue
         path = os.path.join(INBOX, name)
         taken = path + ".taken"
         try:
@@ -215,7 +235,8 @@ def register():
         return
     os.makedirs(INBOX, exist_ok=True)
     # Windows won't delete a file that's open, which is how Asset Library knows this Blender is running.
-    setattr(sys, KEY, open(os.path.join(INBOX, str(os.getpid()) + ".open"), "w"))
+    setattr(sys, KEY, open(os.path.join(INBOX, str(os.getpid()) + ".open"), "w", encoding="utf-8"))
+    setattr(sys, KEY + "_text", None)
     bpy.app.timers.register(tick, first_interval=0.5, persistent=True)
 
 

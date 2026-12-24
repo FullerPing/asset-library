@@ -157,6 +157,12 @@ dialog .stack { display: grid; gap: 5px; } .projects-on { display: grid; grid-te
 .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: var(--btn); color: var(--on-btn); font-weight: 560; border-radius: 11px; padding: 8px 8px 8px 16px; display: flex; gap: 10px; align-items: center; width: max-content; max-width: min(70vw, 560px); white-space: pre-line; z-index: 6; }
 .sidekick .toast { max-width: 92vw; } .toast .icon { color: inherit; } .toast .icon:hover { background: #8883; color: inherit; }
 dialog.pieces { width: min(900px, 92vw); }
+dialog.chooser { width: min(380px, 94vw); }
+dialog.chooser[open] { display: grid; gap: 8px; }
+.chooser button { text-align: left; padding: 10px 13px; overflow: hidden; text-overflow: ellipsis; }
+.chooser button b { display: block; overflow: hidden; text-overflow: ellipsis; } .chooser button small { color: var(--soft); }
+.chooser button.link { text-align: center; }
+input.rename { font-size: 22px; font-weight: 720; width: min(360px, 100%); }
 .pieces .hint { margin-top: 4px; }
 .pieces-body { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; margin-top: 16px; }
 .pieces-body ul { list-style: none; padding: 4px; height: 440px; overflow-y: auto; background: var(--bg); border-radius: 8px; }

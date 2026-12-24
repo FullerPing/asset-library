@@ -349,6 +349,7 @@ struct Root {
     count: i64,
     available: bool,
     ai_skip: bool,
+    name: Option<String>,
     kinds: BTreeMap<String, i64>,
     cover: Option<Cover>,
 }
@@ -398,12 +399,12 @@ fn overview(core: Shared) -> Res<Overview> {
     let db = lock(&core.db);
     let mut roots: Vec<Root> = {
         let mut st = db
-            .prepare(&format!("SELECT id, path, managed, ai_skip, (SELECT count(*) FROM assets WHERE root_id = roots.id AND {VISIBLE}) FROM roots ORDER BY managed DESC, path"))
+            .prepare(&format!("SELECT id, path, managed, ai_skip, (SELECT count(*) FROM assets WHERE root_id = roots.id AND {VISIBLE}), label FROM roots ORDER BY managed DESC, path"))
             .map_err(err)?;
         let rows = st
             .query_map([], |r| {
                 let path: String = r.get(1)?;
-                Ok(Root { id: r.get(0)?, available: Path::new(&path).is_dir(), path, managed: r.get(2)?, ai_skip: r.get(3)?, count: r.get(4)?, kinds: BTreeMap::new(), cover: None })
+                Ok(Root { id: r.get(0)?, available: Path::new(&path).is_dir(), path, managed: r.get(2)?, ai_skip: r.get(3)?, count: r.get(4)?, name: r.get(5)?, kinds: BTreeMap::new(), cover: None })
             })
             .map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
@@ -495,6 +496,13 @@ fn add_paths(core: Shared, paths: Vec<PathBuf>, copy: bool) -> Res<()> {
     if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
 }
 
+#[tauri::command(async)]
+fn rename_root(core: Shared, id: i64, name: String) -> Res<()> {
+    db::rename_root(&lock(&core.db), id, &name)?;
+    core.changed();
+    Ok(())
+}
+
 /// Forgets a folder. The files themselves are never touched.
 #[tauri::command(async)]
 fn remove_root(core: Shared, id: i64) -> Res<()> {
@@ -563,9 +571,14 @@ fn set_favorite(core: Shared, ids: Vec<i64>, on: bool) -> Res<()> {
 
 /// Returns true when Blender had to be started.
 #[tauri::command(async)]
-fn send_to_blender(core: Shared, items: Vec<blender::Item>) -> Res<bool> {
+fn send_to_blender(core: Shared, items: Vec<blender::Item>, target: Option<u32>) -> Res<bool> {
     let exe = core.blender.as_ref().ok_or("Blender wasn't found. Install it, then restart Asset Library")?;
-    blender::send(exe, &core.data, &items)
+    blender::send(exe, &core.data, &items, target)
+}
+
+#[tauri::command(async)]
+fn blender_windows(core: Shared) -> Vec<blender::Open> {
+    blender::open_blenders(&core.data)
 }
 
 #[tauri::command(async)]
@@ -759,6 +772,10 @@ pub fn run() {
                 let core = core.clone();
                 std::thread::spawn(move || core.work(filter));
             }
+            // The script inside Blender is from whichever version turned the link on, so bring it up to date.
+            if let Some(b) = core.blender.as_ref().filter(|b| !testing() && blender::linked(b)) {
+                let _ = blender::set_linked(b, &core.data, true);
+            }
             core.watch();
             let (a, b, c) = (core.clone(), core.clone(), core.clone());
             std::thread::spawn(move || a.follow(rx));
@@ -768,7 +785,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            overview, query_assets, get_asset, split_info, arrange_pieces, get_maps, piece_file, save_piece_file, export_piece, add_paths, remove_root, rescan, save_library, set_tags, set_style, add_tags, set_favorite, send_to_blender, link_blender, save_ai, set_preview, retry, reveal,
+            overview, query_assets, get_asset, split_info, arrange_pieces, get_maps, piece_file, save_piece_file, export_piece, add_paths, remove_root, rename_root, rescan, save_library, set_tags, set_style, add_tags, set_favorite, send_to_blender, blender_windows, link_blender, save_ai, set_preview, retry, reveal,
             next_model, finish_model, fail_model, drag_files
         ])
         .run(tauri::generate_context!())

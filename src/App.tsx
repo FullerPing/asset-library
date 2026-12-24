@@ -294,7 +294,7 @@ export function App() {
             </>}
             {shelves && root && <>
               <header className="head">
-                <h1>{folderName(root)}</h1><span className="n">{full(root.count)}</span>
+                <ProjectName key={root.id} root={root} say={say} />
                 <div className="right">
                   <button className="link" onClick={() => go({ rootId: root.id }, true)}>Show everything</button>
                   {!root.managed && <button className="link" onClick={() => remove(root)}>Remove from library</button>}
@@ -331,4 +331,23 @@ export function App() {
       {overlays}
     </div>
   );
+}
+
+/** A project's title, which can be changed in place. The folder on disk keeps its name. */
+function ProjectName({ root, say }: { root: Root; say: (m: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  if (draft === null) return <>
+    <h1>{folderName(root)}</h1><span className="n">{full(root.count)}</span>
+    <button className="link" onClick={() => { cancelled.current = false; setDraft(folderName(root)); }}>Rename</button>
+  </>;
+  const save = () => {
+    setDraft(null);
+    if (!cancelled.current && draft.trim() !== folderName(root)) api.renameRoot(root.id, draft).catch((e) => say(String(e)));
+  };
+  return <input className="rename" autoFocus aria-label="Project name" value={draft} maxLength={80} onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value)} onBlur={save}
+    onKeyDown={(e) => {
+      if (e.key === "Escape") { e.stopPropagation(); cancelled.current = true; }
+      if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+    }} />;
 }
