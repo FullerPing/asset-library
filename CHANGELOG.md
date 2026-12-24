@@ -2,7 +2,7 @@
 
 ## 0.4.3
 
-- With several Blenders open, you choose which one gets the assets.
+- With several Blenders open, you choose which one gets the assets. A Blender that isn't linked yet is pointed out instead of skipped.
 - Projects can be renamed. The folder on disk keeps its name.
 - "Send to any open Blender" now covers every installed Blender version.
 - Dragging files or folders in now always copies them into the managed library. "Add folder" tracks a folder where it is.

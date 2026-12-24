@@ -577,8 +577,19 @@ fn send_to_blender(core: Shared, items: Vec<blender::Item>, target: Option<u32>)
 }
 
 #[tauri::command(async)]
-fn blender_windows(core: Shared) -> Vec<blender::Open> {
-    blender::open_blenders(&core.data)
+fn blender_windows(core: Shared) -> Blenders {
+    Blenders {
+        open: blender::open_blenders(&core.data),
+        unlinked: blender::unlinked(&core.data),
+        linking: core.blender.as_ref().is_some_and(|b| blender::linked(b)),
+    }
+}
+
+#[derive(Serialize)]
+struct Blenders {
+    open: Vec<blender::Open>,
+    unlinked: usize,
+    linking: bool,
 }
 
 #[tauri::command(async)]

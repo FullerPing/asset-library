@@ -3,12 +3,15 @@ use crate::db::{err, Res};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Keeps a command-line tool from flashing a console window.
+const NO_WINDOW: u32 = 0x0800_0000;
 /// The Blender this app started. It takes a while before it can say that it's open.
 static STARTED: Mutex<Option<Child>> = Mutex::new(None);
 const SCRIPT: &str = include_str!("link.py");
@@ -76,6 +79,25 @@ extern "system" {
 
 /// Orders processes by how near the front their windows are, which is the order they were last used in.
 fn front_to_back(processes: &[u32]) -> Vec<u32> {
+    let mut found = with_windows(processes);
+    let hidden: Vec<u32> = processes.iter().copied().filter(|p| !found.contains(p)).collect();
+    found.extend(hidden);
+    found
+}
+
+/// Open Blender windows that can't receive anything, because the link isn't in them.
+pub fn unlinked(data: &Path) -> usize {
+    let list = Command::new("tasklist").args(["/FI", "IMAGENAME eq blender.exe", "/FO", "CSV", "/NH"]).creation_flags(NO_WINDOW).output();
+    let Ok(list) = list else { return 0 };
+    let ids: Vec<u32> = String::from_utf8_lossy(&list.stdout).lines().filter_map(|l| l.split("\",\"").nth(1)?.parse().ok()).collect();
+    let linked = open_blenders(data);
+    // The one this app has just started will have the link once it's up.
+    let starting = STARTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|c| matches!(c.try_wait(), Ok(None)).then(|| c.id()));
+    with_windows(&ids).into_iter().filter(|id| Some(*id) != starting && !linked.iter().any(|b| b.id == *id)).count()
+}
+
+/// Those of these processes that have a visible window, nearest the front first.
+fn with_windows(processes: &[u32]) -> Vec<u32> {
     unsafe extern "system" fn each(window: isize, state: isize) -> i32 {
         // Safety: state is the pair below, which outlives the call to EnumWindows.
         let (wanted, found) = unsafe { &mut *(state as *mut (&[u32], Vec<u32>)) };
@@ -88,10 +110,7 @@ fn front_to_back(processes: &[u32]) -> Vec<u32> {
     }
     let mut state = (processes, Vec::new());
     unsafe { EnumWindows(each, &mut state as *mut _ as isize) };
-    let mut found = state.1;
-    let hidden: Vec<u32> = processes.iter().copied().filter(|p| !found.contains(p)).collect();
-    found.extend(hidden);
-    found
+    state.1
 }
 
 /// Returns true when it had to start Blender.
