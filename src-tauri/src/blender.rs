@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-/// When Blender was last started. It takes a while before it can say that it's open.
-static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The Blender this app started. It takes a while before it can say that it's open.
+static STARTED: Mutex<Option<Child>> = Mutex::new(None);
 const SCRIPT: &str = include_str!("link.py");
 
 #[derive(Serialize, Deserialize)]
@@ -58,10 +58,7 @@ pub fn send(blender: &Path, data: &Path, items: &[Item]) -> Res<bool> {
     fs::create_dir_all(&dir).map_err(err)?;
     let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
     let open = is_open(&dir);
-    if open {
-        *started = None;
-    }
-    let start = !open && started.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
+    let start = !open && !started.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
     if start {
         // Leftovers from a Blender that closed early shouldn't turn up in this one.
         for f in fs::read_dir(&dir).map_err(err)?.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "json" || e == "taken")) {
@@ -75,7 +72,7 @@ pub fn send(blender: &Path, data: &Path, items: &[Item]) -> Res<bool> {
     if start {
         let py = dir.join("link.py");
         fs::write(&py, script(data)?).map_err(err)?;
-        Command::new(blender)
+        let child = Command::new(blender)
             .arg("--python")
             .arg(py)
             .args(["--", "asset-library-fresh"])
@@ -84,7 +81,7 @@ pub fn send(blender: &Path, data: &Path, items: &[Item]) -> Res<bool> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Couldn't start Blender: {e}"))?;
-        *started = Some(Instant::now());
+        *started = Some(child);
     }
     Ok(start)
 }

@@ -37,6 +37,9 @@ pub struct Split {
     pub state: Option<String>,
     pub units: String,
     pub plan: String,
+    /// The saved arrangement this drawing started from.
+    #[serde(default)]
+    pub from: Option<String>,
     pub pieces: Vec<Piece>,
 }
 
@@ -59,19 +62,20 @@ fn save_preview(tx: &Connection, data: &Path, id: i64, png: &str, s: &Stats) -> 
 
 pub fn finish(db: &mut Connection, data: &Path, id: i64, mtime: i64, png: &str, stats: &Stats, split: Option<Split>) -> Res<()> {
     let tx = db.transaction().map_err(err)?;
-    type Head = (String, String, i64, i64, Option<String>);
+    type Head = (String, String, i64, i64, Option<String>, Option<String>);
     let head: Option<Head> = tx
-        .query_row("SELECT path, ext, root_id, size, split FROM assets WHERE id = ? AND mtime = ?", params![id, mtime], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        .query_row("SELECT path, ext, root_id, size, split, plan FROM assets WHERE id = ? AND mtime = ?", params![id, mtime], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         })
         .optional()
         .map_err(err)?;
     // The file changed while it was being drawn, so it is already waiting for another turn.
-    let Some((path, ext, root, size, before)) = head else { return Ok(()) };
+    let Some((path, ext, root, size, before, saved)) = head else { return Ok(()) };
     save_preview(&tx, data, id, png, stats)?;
     if let Some(split) = split {
         let chosen = |s: &Option<String>| matches!(s.as_deref(), Some("user" | "whole"));
-        if chosen(&before) && before != split.state {
+        let outdated = split.from.is_some() && split.from != saved;
+        if chosen(&before) && (before != split.state || outdated) {
             // The user changed the split while this preview was being made.
             tx.execute("UPDATE assets SET status = 'pending', attempts = 0 WHERE id = ?", [id]).map_err(err)?;
             return tx.commit().map_err(err);

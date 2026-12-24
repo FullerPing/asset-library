@@ -66,6 +66,7 @@ export function App() {
   const lastPick = useRef<number | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const ask = useRef(0);
+  const shown = useRef(0);
   const selectedId = useRef<number | null>(null);
   selectedId.current = selected?.id ?? null;
   const qRef = useRef(q);
@@ -79,10 +80,13 @@ export function App() {
     try {
       const o = await api.overview();
       setCacheDir(o.cacheDir);
-      const p = await api.query(qRef.current);
+      const asked = qRef.current;
+      const p = await api.query(asked);
       const id = selectedId.current;
       const s = id === null ? null : await api.get(id).catch(() => null);
-      if (n !== ask.current) return;
+      // A slow load still counts if nothing newer has arrived, or a busy library would never refresh.
+      if (n < shown.current || asked !== qRef.current) return;
+      shown.current = n;
       setInfo(o);
       setPage(p);
       // Selected assets keep up with what has been read since they were picked.
