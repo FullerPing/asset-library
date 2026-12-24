@@ -308,3 +308,68 @@ fn tile_colour_follows_the_picture() {
     let (hue, sat) = media::tint(&p).unwrap();
     assert!((225.0..235.0).contains(&hue) && sat > 0.9);
 }
+
+fn owner(c: &Connection, name: &str) -> i64 {
+    c.query_row("SELECT root_id FROM assets WHERE name = ? AND missing = 0", [name], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_move_keeps_tags_even_if_the_new_folder_is_scanned_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    fs::write(a.join("rock.png"), "rock").unwrap();
+    let mut c = new_db();
+    let from = scan::add_root(&mut c, &a, false).unwrap();
+    let to = scan::add_root(&mut c, &b, false).unwrap();
+    rescan(&mut c, from, &a);
+    let id: i64 = c.query_row("SELECT id FROM assets", [], |r| r.get(0)).unwrap();
+    db::set_tags(&mut c, id, &["keep".into()]).unwrap();
+    fs::rename(a.join("rock.png"), b.join("rock.png")).unwrap();
+    rescan(&mut c, to, &b);
+    rescan(&mut c, from, &a);
+    assert_eq!(db::asset(&c, id).unwrap().tags, ["keep"]);
+    assert_eq!(owner(&c, "rock"), to);
+}
+
+#[test]
+fn managed_library_inside_an_added_folder_owns_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(lib.join("tree.png"), "tree").unwrap();
+    let mut c = new_db();
+    let outer = scan::add_root(&mut c, dir.path(), false).unwrap();
+    rescan(&mut c, outer, dir.path());
+    let managed = scan::add_root(&mut c, &lib, true).unwrap();
+    rescan(&mut c, managed, &lib);
+    rescan(&mut c, outer, dir.path());
+    assert_eq!(owner(&c, "tree"), managed);
+}
+
+#[test]
+fn a_parent_folder_keeps_the_gemini_exclusion() {
+    let mut c = new_db();
+    let child = scan::add_root(&mut c, Path::new("C:\\work\\secret"), false).unwrap();
+    c.execute("UPDATE roots SET ai_skip = 1 WHERE id = ?", [child]).unwrap();
+    let parent = scan::add_root(&mut c, Path::new("C:\\work"), false).unwrap();
+    let skip: bool = c.query_row("SELECT ai_skip FROM roots WHERE id = ?", [parent], |r| r.get(0)).unwrap();
+    assert!(skip);
+}
+
+#[test]
+fn a_preview_of_an_absent_file_stays_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sky.png");
+    fs::write(&file, "sky").unwrap();
+    let mut c = new_db();
+    let root = scan::add_root(&mut c, dir.path(), false).unwrap();
+    rescan(&mut c, root, dir.path());
+    let id: i64 = c.query_row("SELECT id FROM assets", [], |r| r.get(0)).unwrap();
+    let state = |c: &Connection| -> (String, bool) { c.query_row("SELECT status, missing FROM assets", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+    scan::preview_failed(&c, id, &dir.path().join("gone.png"), "no").unwrap();
+    assert_eq!(state(&c), ("pending".into(), true));
+    scan::preview_failed(&c, id, &file, "bad").unwrap();
+    assert_eq!(state(&c).0, "error");
+}

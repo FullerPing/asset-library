@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
+import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, folderName, full, headline, KINDS, setCacheDir, thumbUrl, tint, type Asset, type Cover, type Kind, type Overview, type Query, type Root } from "./api";
 import { sendToBlender } from "./blender";
@@ -85,6 +85,8 @@ export function App() {
       if (n !== ask.current) return;
       setInfo(o);
       setPage(p);
+      // Selected assets keep up with what has been read since they were picked.
+      setPicks((old) => (p.items.some((a) => old.has(a.id)) ? new Map([...old, ...p.items.filter((a) => old.has(a.id)).map((a) => [a.id, a] as const)]) : old));
       setTick((t) => t + 1);
       if (selectedId.current === id) setSelected(s);
     } catch (e) { say(String(e)); }
@@ -100,9 +102,9 @@ export function App() {
     return () => { clearTimeout(timer); void off.then((f) => f()); };
   }, [load]);
 
-  const add = useCallback(async (paths: string[]) => {
+  const add = useCallback(async (paths: string[], copy: boolean) => {
     setAdding(true);
-    try { await api.add(paths); } catch (e) { say(String(e)); }
+    try { await api.add(paths, copy); } catch (e) { say(String(e)); }
     setAdding(false);
     void load();
   }, [load, say]);
@@ -112,7 +114,7 @@ export function App() {
       if (dragOut.active) return;
       if (payload.type === "enter") setDropping(payload.paths.length > 0);
       if (payload.type === "leave") setDropping(false);
-      if (payload.type === "drop") { setDropping(false); if (payload.paths.length) void add(payload.paths); }
+      if (payload.type === "drop") { setDropping(false); if (payload.paths.length) void add(payload.paths, true); }
     });
     return () => { void off.then((f) => f()); };
   }, [add]);
@@ -128,7 +130,7 @@ export function App() {
 
   const pick = async (directory: boolean) => {
     const r = await open({ directory, multiple: true });
-    if (r?.length) void add(r);
+    if (r?.length) void add(r, !directory);
   };
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("theme", theme); }, [theme]);
   useEffect(() => { localStorage.setItem("tile", String(size)); }, [size]);
@@ -171,8 +173,8 @@ export function App() {
     : info.ai.note || (info.ai.on && info.ai.left ? full(info.ai.left) + " assets to sort" : "");
   const chosen = [...picks.values()];
   const shelf = { tick, selected: selected?.id ?? null, picks, act };
-  const remove = (r: Root) => {
-    if (!confirm("Remove " + folderName(r) + " from the library? Its tags and styles will be lost. The files stay on your PC.")) return;
+  const remove = async (r: Root) => {
+    if (!(await confirm("Remove " + folderName(r) + " from the library? Its tags and styles will be lost. The files stay on your PC."))) return;
     if (q.rootId === r.id) go({});
     api.removeRoot(r.id).catch((e) => say(String(e)));
   };
@@ -185,7 +187,7 @@ export function App() {
   const overlays = <>
     {pieces !== null && <Pieces fileId={pieces} onClose={() => setPieces(null)} onSaved={() => setSelected(null)} say={say} />}
     {settings && <Settings info={info} onClose={() => setSettings(false)} say={say} />}
-    {dropping && <div className="drop">{info.managed ? "Drop to copy into your library" : "Drop folders to add them"}</div>}
+    {dropping && <div className="drop">Drop to copy into your library</div>}
     {toast && <div className="toast" role="alert">{toast}<button className="icon" onClick={() => setToast("")} aria-label="Dismiss"><Icon name="close" /></button></div>}
   </>;
   const results = page.total === 0 ? (
@@ -211,7 +213,7 @@ export function App() {
           {info.roots.map((r) => <button key={r.id} aria-pressed={r.id === q.rootId} title={folderName(r)} aria-label={folderName(r)} onClick={() => filter({ rootId: r.id })}><Pic cover={r.cover} /></button>)}
         </div>
         <div className="kinds">
-          {KINDS.map(([k, name]) => <button key={k} aria-pressed={q.kind === k} onClick={() => filter({ kind: q.kind === k ? null : k })}>{name}</button>)}
+          {KINDS.map(([k, name]) => <button key={k} aria-pressed={q.kind === k} onClick={() => filter({ kind: q.kind === k ? null : k, min: null, max: null, sort: "name", desc: false })}>{name}</button>)}
         </div>
       </div>
       <main><div className="scroll">{results}</div></main>
@@ -238,7 +240,7 @@ export function App() {
         <div className="brand" data-tauri-drag-region><Logo />Asset Library</div>
         {searchBox}
         <span className="grow" data-tauri-drag-region />
-        {info.managed && <button className="tool" onClick={() => pick(false)} disabled={adding}><Icon name="plus" />Add files</button>}
+        <button className="tool" onClick={() => pick(false)} disabled={adding}><Icon name="plus" />Add files</button>
         <button className="tool" onClick={() => pick(true)} disabled={adding}><Icon name="plus" />Add folder</button>
         <button className="tool" onClick={() => sidekick(true)} title="A slim panel that stays above other apps"><Icon name="dock" />Sidekick</button>
         <button className="tool" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Switch to light" : "Switch to dark"} title={theme === "dark" ? "Light theme" : "Dark theme"}><Icon name="sun" /></button>
@@ -277,7 +279,7 @@ export function App() {
       <main>
         {empty ? (
           <div className="empty"><h1>Add a folder of assets</h1>
-            <p>Pick a folder with models, textures or sounds, or drop one here. {info.managed ? "It will be copied into your managed library." : "Your files stay where they are."}</p>
+            <p>Add a folder of models, textures or sounds to browse it where it is, or drop files here to copy them into your managed library.</p>
             <button className="primary" onClick={() => pick(true)} disabled={adding}>Add folder</button></div>
         ) : (
           <div className="scroll" key={(root?.id ?? "") + (q.kind ?? "") + special + shelves}>

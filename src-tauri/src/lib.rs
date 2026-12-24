@@ -128,7 +128,7 @@ impl Core {
             };
             let result = catch_unwind(AssertUnwindSafe(|| self.process(&job))).unwrap_or_else(|_| Err("This file couldn't be read".into()));
             if let Err(e) = result {
-                self.fail(job.id, &e);
+                let _ = scan::preview_failed(&lock(&self.db), job.id, &job.path, &e);
             }
             lock(&self.busy).remove(&job.id);
             self.changed();
@@ -381,7 +381,6 @@ struct Overview {
     blender_linked: bool,
     pending: i64,
     scanning: bool,
-    managed: bool,
     managed_dir: String,
     blender: Option<String>,
     cache_dir: String,
@@ -440,7 +439,6 @@ fn overview(core: Shared) -> Res<Overview> {
         previews: db.query_row(&format!("SELECT count(*) FROM assets WHERE {PREVIEWS}"), [], |r| r.get(0)).map_err(err)?,
         pending: db.query_row("SELECT count(*) FROM assets WHERE status = 'pending' AND missing = 0", [], |r| r.get(0)).map_err(err)?,
         scanning: core.scanning.load(Ordering::SeqCst) > 0,
-        managed: db::setting(&db, "storage").as_deref() == Some("managed"),
         managed_dir: core.managed_dir(&db).to_string_lossy().into(),
         blender: core.blender.as_ref().map(|b| b.to_string_lossy().into()),
         cache_dir: core.data.join("cache").to_string_lossy().into(),
@@ -459,13 +457,11 @@ fn get_asset(core: Shared, id: i64) -> Res<Asset> {
 
 /// Adds folders or files. Depending on the storage setting they are indexed where they are, or copied.
 #[tauri::command(async)]
-fn add_paths(core: Shared, paths: Vec<PathBuf>) -> Res<()> {
-    let (managed, dir) = {
-        let db = lock(&core.db);
-        (db::setting(&db, "storage").as_deref() == Some("managed"), core.managed_dir(&db))
-    };
+fn add_paths(core: Shared, paths: Vec<PathBuf>, copy: bool) -> Res<()> {
+    let dir = core.managed_dir(&lock(&core.db));
     let mut problems = vec![];
-    if managed {
+    // Dropped files are copied into the managed library. "Add folder" tracks a folder where it is.
+    if copy {
         for p in &paths {
             if let Err(e) = scan::copy_in(p, &dir) {
                 problems.push(e);
@@ -480,7 +476,7 @@ fn add_paths(core: Shared, paths: Vec<PathBuf>) -> Res<()> {
     } else {
         for p in &paths {
             if !p.is_dir() {
-                problems.push("Add the folder that holds this file, or switch to the managed library in Settings".into());
+                problems.push("Add the folder that holds this file, or drag the file in to copy it".into());
                 continue;
             }
             let added = scan::add_root(&mut lock(&core.db), p, false);
@@ -514,13 +510,12 @@ fn rescan(core: Shared) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn save_storage(core: Shared, managed: bool, managed_dir: PathBuf) -> Res<()> {
+fn save_library(core: Shared, managed_dir: PathBuf) -> Res<()> {
     if !managed_dir.is_absolute() {
         return Err("Choose a folder for the managed library".into());
     }
     {
         let db = lock(&core.db);
-        db::set_setting(&db, "storage", if managed { "managed" } else { "existing" })?;
         if core.managed_dir(&db) != managed_dir {
             // The previous library folder stays indexed as an ordinary folder.
             db.execute("UPDATE roots SET managed = 0", []).map_err(err)?;
@@ -765,7 +760,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            overview, query_assets, get_asset, split_info, arrange_pieces, get_maps, piece_file, save_piece_file, export_piece, add_paths, remove_root, rescan, save_storage, set_tags, set_style, add_tags, set_favorite, send_to_blender, link_blender, save_ai, set_preview, retry, reveal,
+            overview, query_assets, get_asset, split_info, arrange_pieces, get_maps, piece_file, save_piece_file, export_piece, add_paths, remove_root, rescan, save_library, set_tags, set_style, add_tags, set_favorite, send_to_blender, link_blender, save_ai, set_preview, retry, reveal,
             next_model, finish_model, fail_model
         ])
         .run(tauri::generate_context!())

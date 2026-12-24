@@ -210,21 +210,22 @@ def tick():
 
 
 def register():
-    space = bpy.app.driver_namespace
-    if bpy.app.background or KEY in space:
+    # Kept on sys: Blender empties driver_namespace when a file is opened.
+    if bpy.app.background or getattr(sys, KEY, None):
         return
     os.makedirs(INBOX, exist_ok=True)
     # Windows won't delete a file that's open, which is how Asset Library knows this Blender is running.
-    space[KEY] = open(os.path.join(INBOX, str(os.getpid()) + ".open"), "w")
+    setattr(sys, KEY, open(os.path.join(INBOX, str(os.getpid()) + ".open"), "w"))
     bpy.app.timers.register(tick, first_interval=0.5, persistent=True)
 
 
 def unregister():
     if bpy.app.timers.is_registered(tick):
         bpy.app.timers.unregister(tick)
-    f = bpy.app.driver_namespace.pop(KEY, None)
+    f = getattr(sys, KEY, None)
     if f:
         f.close()
+        setattr(sys, KEY, None)
 
 
 if __name__ == "__main__":

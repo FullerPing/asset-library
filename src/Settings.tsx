@@ -4,7 +4,6 @@ import { api, folderName, full, type Overview } from "./api";
 
 export function Settings({ info, onClose, say }: { info: Overview; onClose: () => void; say: (m: string) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [managed, setManaged] = useState(info.managed);
   const [dir, setDir] = useState(info.managedDir);
   const [linked, setLinked] = useState(info.blenderLinked);
   const [ai, setAi] = useState(info.ai.on);
@@ -15,7 +14,7 @@ export function Settings({ info, onClose, say }: { info: Overview; onClose: () =
   const flip = (id: number) => { const n = new Set(skip); if (!n.delete(id)) n.add(id); setSkip(n); };
   const save = async () => {
     try {
-      await api.saveStorage(managed, dir);
+      await api.saveLibrary(dir);
       if (linked !== info.blenderLinked) await api.linkBlender(linked);
       await api.saveAi(ai, key.trim() || null, [...skip]);
       say(linked && !info.blenderLinked ? "Saved. Restart any open Blender so it can receive assets" : "Settings saved");
@@ -27,12 +26,9 @@ export function Settings({ info, onClose, say }: { info: Overview; onClose: () =
       <h2 id="settings-title">Settings</h2>
       <div className="settings-body">
         <fieldset>
-          <legend>When you add assets</legend>
-          <label><input type="radio" name="storage" checked={!managed} onChange={() => setManaged(false)} />
-            <span><b>Use existing folders</b>Files stay where they are. The library only keeps track of them.</span></label>
-          <label><input type="radio" name="storage" checked={managed} onChange={() => setManaged(true)} />
-            <span><b>Copy into a managed library</b>Files are copied into one folder. Your originals aren't changed.</span></label>
-          {managed && <div className="dir"><code>{dir}</code><button onClick={pick}>Choose folder</button></div>}
+          <legend>Managed library</legend>
+          <p className="hint">Anything you drag in or add with Add files is copied here. Your originals aren't changed. Add folder leaves files where they are.</p>
+          <div className="dir"><code>{dir}</code><button onClick={pick}>Choose folder</button></div>
         </fieldset>
         <fieldset>
           <legend>Blender</legend>

@@ -22,7 +22,7 @@ export interface Root { id: number; path: string; managed: boolean; count: numbe
 export interface SentItem { name: string; kind: Kind; files: { path: string; kind: string; alpha?: boolean }[] }
 export interface Overview {
   kinds: Count[]; styles: Count[]; tags: Count[]; roots: Root[]; previews: number; favorites: number; review: number; pending: number; scanning: boolean;
-  managed: boolean; managedDir: string; blender: string | null; blenderLinked: boolean; ai: { on: boolean; hasKey: boolean; left: number; note: string }; cacheDir: string;
+  managedDir: string; blender: string | null; blenderLinked: boolean; ai: { on: boolean; hasKey: boolean; left: number; note: string }; cacheDir: string;
 }
 export interface Query {
   text: string; kind: Kind | null; rootId: number | null; style: string | null; tag: string | null; previews: boolean; favorites: boolean; review: boolean;
@@ -33,10 +33,10 @@ export const api = {
   overview: () => invoke<Overview>("overview"),
   query: (q: Query) => invoke<{ total: number; items: Asset[] }>("query_assets", { q }),
   get: (id: number) => invoke<Asset>("get_asset", { id }),
-  add: (paths: string[]) => invoke<void>("add_paths", { paths }),
+  add: (paths: string[], copy: boolean) => invoke<void>("add_paths", { paths, copy }),
   removeRoot: (id: number) => invoke<void>("remove_root", { id }),
   rescan: () => invoke<void>("rescan"),
-  saveStorage: (managed: boolean, managedDir: string) => invoke<void>("save_storage", { managed, managedDir }),
+  saveLibrary: (managedDir: string) => invoke<void>("save_library", { managedDir }),
   setTags: (id: number, tags: string[]) => invoke<void>("set_tags", { id, tags }),
   setStyle: (id: number, style: string) => invoke<void>("set_style", { id, style }),
   addTags: (ids: number[], tags: string[]) => invoke<void>("add_tags", { ids, tags }),

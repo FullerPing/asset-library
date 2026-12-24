@@ -35,6 +35,8 @@ pub fn init(db: &Connection) -> Res<()> {
             duration REAL, sample_rate INTEGER, channels INTEGER, peaks TEXT);
         CREATE INDEX IF NOT EXISTS assets_kind ON assets(kind, missing);
         CREATE INDEX IF NOT EXISTS assets_status ON assets(status);
+        CREATE INDEX IF NOT EXISTS assets_root ON assets(root_id);
+        CREATE INDEX IF NOT EXISTS assets_moved ON assets(name, ext, size, mtime);
         CREATE TABLE IF NOT EXISTS tags (
             asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
             tag TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (asset_id, tag)) WITHOUT ROWID;
@@ -313,7 +315,7 @@ pub fn query(db: &Connection, q: &Query) -> Res<Page> {
     // Assets without the sorted value always go last.
     let sql = format!(
         "SELECT {COLS} FROM assets a WHERE {cond} ORDER BY ({col}) IS NULL, {col} {dir}, a.name COLLATE NOCASE, a.id LIMIT {} OFFSET {}",
-        q.limit.clamp(1, 5000),
+        q.limit.max(1),
         q.offset.max(0)
     );
     let mut st = db.prepare(&sql).map_err(err)?;

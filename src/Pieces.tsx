@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, cacheFile, type Asset } from "./api";
 import { suggest, type Piece, type Unit } from "./split";
@@ -71,8 +72,8 @@ export function Pieces({ fileId, onClose, onSaved, say }: { fileId: number; onCl
         </div>
       </div>
       <footer>
-        {split && <button className="apart" onClick={() => {
-          if (confirm("Keep this as one file? Tags and styles on its pieces will be lost.")) void finish(null, "Showing this as one file again");
+        {split && <button className="apart" onClick={async () => {
+          if (await confirm("Keep this as one file? Tags and styles on its pieces will be lost.")) void finish(null, "Showing this as one file again");
         }}>Keep as one file</button>}
         <button onClick={() => ref.current?.close()}>Cancel</button>
         <button className="primary" onClick={save} disabled={!list.length}>Save {list.length} pieces</button>

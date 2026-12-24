@@ -69,6 +69,38 @@ pub fn reopen(db: &Connection) -> Res<()> {
     .map_err(err)
 }
 
+/// The entry a new file was moved from: same name, size and date, and no longer where it was. A folder
+/// that hasn't been rescanned yet still lists it, so the disk is checked too, unless its drive is away.
+fn moved_from(db: &Connection, f: &Found) -> Res<Option<i64>> {
+    let mut st = db
+        .prepare_cached(
+            "SELECT a.id, a.missing, a.path, r.path FROM assets a INDEXED BY assets_moved JOIN roots r ON r.id = a.root_id
+             WHERE a.name = ? AND a.ext = ? AND a.size = ? AND a.mtime = ? AND a.parent_id IS NULL AND a.kind <> 'material'",
+        )
+        .map_err(err)?;
+    let mut rows = st.query(params![f.name, f.ext, f.size, f.mtime]).map_err(err)?;
+    while let Some(r) = rows.next().map_err(err)? {
+        let missing: bool = r.get(1).map_err(err)?;
+        let (path, root): (String, String) = (r.get(2).map_err(err)?, r.get(3).map_err(err)?);
+        if missing || (Path::new(&root).is_dir() && !Path::new(&path).exists()) {
+            return r.get(0).map(Some).map_err(err);
+        }
+    }
+    Ok(None)
+}
+
+/// Records a preview that couldn't be made. A file that isn't there, say on an unplugged drive, is hidden
+/// and stays queued for when it returns.
+pub fn preview_failed(db: &Connection, id: i64, path: &Path, message: &str) -> Res<()> {
+    if path.exists() {
+        db.execute("UPDATE assets SET status = 'error', error = ? WHERE id = ?", params![message, id])
+    } else {
+        db.execute("UPDATE assets SET missing = 1, attempts = 0 WHERE id = ?", [id])
+    }
+    .map(|_| ())
+    .map_err(err)
+}
+
 /// Brings the index in line with what is on disk. Vanished files are hidden, not deleted, so their
 /// tags survive if they return or turn up in another folder.
 pub fn sync(db: &mut Connection, root_id: i64, found: &[Found]) -> Res<()> {
@@ -84,6 +116,7 @@ pub fn sync(db: &mut Connection, root_id: i64, found: &[Found]) -> Res<()> {
             tx.execute("UPDATE assets SET missing = 1 WHERE id = ?", [id]).map_err(err)?;
         }
     }
+    let managed: bool = tx.query_row("SELECT managed FROM roots WHERE id = ?", [root_id], |r| r.get(0)).map_err(err)?;
     for f in found {
         let known: Option<(i64, i64, i64)> = tx
             .query_row("SELECT id, size, mtime FROM assets WHERE path = ?", [&f.path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -99,16 +132,13 @@ pub fn sync(db: &mut Connection, root_id: i64, found: &[Found]) -> Res<()> {
                 )
                 .map_err(err)?;
             }
+            // The managed library may sit inside an added folder. Its files are its own.
+            if managed {
+                tx.execute("UPDATE assets SET root_id = ? WHERE id = ?", [root_id, id]).map_err(err)?;
+            }
             continue;
         }
-        let moved: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM assets WHERE missing = 1 AND parent_id IS NULL AND kind <> 'material' AND name = ? AND ext = ? AND size = ? AND mtime = ? LIMIT 1",
-                params![f.name, f.ext, f.size, f.mtime],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(err)?;
+        let moved = moved_from(&tx, f)?;
         if let Some(id) = moved {
             tx.execute("UPDATE assets SET missing = 0, path = ?, root_id = ? WHERE id = ?", params![f.path, root_id, id])
                 .map_err(err)?;
@@ -359,6 +389,8 @@ pub fn add_root(db: &mut Connection, path: &Path, managed: bool) -> Res<i64> {
     if !managed {
         for r in roots.iter().filter(|r| !r.2 && contains(path, Path::new(&r.1))) {
             tx.execute("UPDATE assets SET root_id = ? WHERE root_id = ?", [id, r.0]).map_err(err)?;
+            // A folder kept from Gemini stays kept from it inside its new parent.
+            tx.execute("UPDATE roots SET ai_skip = max(ai_skip, (SELECT ai_skip FROM roots WHERE id = ?2)) WHERE id = ?1", [id, r.0]).map_err(err)?;
             tx.execute("DELETE FROM roots WHERE id = ?", [r.0]).map_err(err)?;
         }
     }

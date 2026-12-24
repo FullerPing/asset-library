@@ -2,7 +2,7 @@
 
 A Windows desktop app for browsing your game assets: 3D models, materials, images and sounds.
 
-- Point it at folders you already have, or copy files into one managed library.
+- Point it at folders you already have, or drag files in to copy them into one managed library.
 - Previews models (`glb`, `gltf`, `fbx`, `obj`, `blend`), images (including `tga`, `hdr`, `exr`) and audio.
 - Send assets to Blender, or drag files out into other apps.
 - Optional style and tag suggestions from Google Gemini.
