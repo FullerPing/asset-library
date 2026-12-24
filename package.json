@@ -1,13 +1,17 @@
 {
   "name": "asset-library",
   "private": true,
-  "version": "0.4.2",
+  "license": "MIT",
+  "author": "FullerPing",
+  "description": "A Windows desktop library for game assets: 3D models, materials, images and sounds.",
+  "version": "0.4.3",
   "type": "module",
   "scripts": {
     "prep": "node scripts/copy-draco.mjs",
     "dev": "npm run prep && vite",
     "build": "npm run prep && tsc --noEmit && vite build",
     "test": "node --test src/split.test.ts",
+    "notices": "node scripts/notices.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

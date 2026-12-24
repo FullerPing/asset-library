@@ -36,4 +36,4 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## License
 
-[MIT](LICENSE). The bundled Hanken Grotesk font is under the [SIL Open Font License](src/assets/hanken-OFL.txt). Google's Draco decoder is under the Apache License 2.0 ([notice](public/THIRD-PARTY-NOTICES.txt)).
+[MIT](LICENSE). The bundled Hanken Grotesk font is under the [SIL Open Font License](src/assets/hanken-OFL.txt). Licences of the other software in the app are in [THIRD-PARTY-NOTICES](public/THIRD-PARTY-NOTICES.txt).

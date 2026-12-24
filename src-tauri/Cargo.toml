@@ -1,7 +1,10 @@
 [package]
 name = "asset-library"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
+license = "MIT"
+authors = ["FullerPing"]
+description = "A Windows desktop library for game assets"
 
 [lib]
 name = "asset_library_lib"
