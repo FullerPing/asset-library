@@ -1,4 +1,5 @@
 mod blender;
+mod companions;
 mod db;
 mod gemini;
 mod media;
@@ -634,6 +635,13 @@ fn reveal(core: Shared, id: i64) -> Res<()> {
 }
 
 /// 3D models are drawn by the app window, which asks for them one at a time.
+/// What to hand over when an asset is dragged out of the window.
+#[tauri::command(async)]
+fn drag_files(core: Shared, id: i64) -> Res<Vec<PathBuf>> {
+    let asset = db::asset(&lock(&core.db), id)?;
+    Ok(companions::with_model(Path::new(&asset.path)))
+}
+
 #[tauri::command(async)]
 fn next_model(core: Shared) -> Option<Asset> {
     let job = core.claim("kind IN ('model', 'material') AND (ext <> 'blend' OR model_src IS NOT NULL)")?;
@@ -761,7 +769,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             overview, query_assets, get_asset, split_info, arrange_pieces, get_maps, piece_file, save_piece_file, export_piece, add_paths, remove_root, rescan, save_library, set_tags, set_style, add_tags, set_favorite, send_to_blender, link_blender, save_ai, set_preview, retry, reveal,
-            next_model, finish_model, fail_model
+            next_model, finish_model, fail_model, drag_files
         ])
         .run(tauri::generate_context!())
         .expect("Asset Library couldn't start");

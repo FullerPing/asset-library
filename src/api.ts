@@ -47,6 +47,7 @@ export const api = {
   setPreview: (id: number, preview: boolean) => invoke<void>("set_preview", { id, preview }),
   retry: (id: number) => invoke<void>("retry", { id }),
   reveal: (id: number) => invoke<void>("reveal", { id }),
+  dragFiles: (id: number) => invoke<string[]>("drag_files", { id }),
   nextModel: () => invoke<Asset | null>("next_model"),
   finishModel: (id: number, mtime: number, png: string, stats: object, split: object | null) => invoke<void>("finish_model", { id, mtime, png, stats, split }),
   splitInfo: (id: number) => invoke<SplitInfo>("split_info", { id }),

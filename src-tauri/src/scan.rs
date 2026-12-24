@@ -345,6 +345,12 @@ fn sync_materials(tx: &Connection, root_id: i64) -> Res<()> {
         let name = path.rsplit('\\').next().unwrap_or(&path).trim_end_matches("#material").to_string();
         let size: i64 = maps.iter().map(|m| m.size).sum();
         let mtime = maps.iter().map(|m| m.mtime).max().unwrap_or(0);
+        // The same maps under a new folder name are the same material, with its tags.
+        tx.execute(
+            "UPDATE OR IGNORE assets SET path = ?1, root_id = ?2 WHERE kind = 'material' AND name = ?3 AND id IN (SELECT set_id FROM assets WHERE id = ?4)",
+            params![path, root_id, name, maps[0].id],
+        )
+        .map_err(err)?;
         tx.execute(
             "INSERT INTO assets (root_id, path, name, ext, kind, size, mtime) VALUES (?1, ?2, ?3, 'maps', 'material', ?4, ?5)
              ON CONFLICT(path) DO UPDATE SET missing = 0, root_id = ?1, size = ?4, mtime = ?5,
@@ -439,8 +445,17 @@ pub fn copy_in(src: &Path, library: &Path) -> Res<()> {
     fs::create_dir_all(library).map_err(err)?;
     let dest = free_name(library, src);
     let copy = || -> Res<()> {
-        for e in WalkDir::new(src).into_iter().filter_entry(wanted) {
-            let e = e.map_err(err)?;
+        // Linked folders are copied too, except ones leading back to the library itself.
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let home = real(library);
+        let loops_back = |e: &DirEntry| e.path_is_symlink() && e.file_type().is_dir() && (contains(&real(e.path()), &home) || contains(&home, &real(e.path())));
+        for e in WalkDir::new(src).follow_links(true).into_iter().filter_entry(|e| wanted(e) && !loops_back(e)) {
+            let e = match e {
+                Ok(e) => e,
+                // A link to one of its own parents, or to something that's gone.
+                Err(x) if x.loop_ancestor().is_some() || x.io_error().is_some_and(|x| x.kind() == std::io::ErrorKind::NotFound) => continue,
+                Err(x) => return Err(err(x)),
+            };
             let to = dest.join(e.path().strip_prefix(src).map_err(err)?);
             if e.file_type().is_dir() {
                 fs::create_dir_all(&to).map_err(err)?;

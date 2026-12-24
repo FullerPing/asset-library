@@ -1,5 +1,5 @@
 //! SQLite index: schema, search and small lookups.
-use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Row};
+use rusqlite::{functions::FunctionFlags, params, params_from_iter, types::Value, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -15,6 +15,11 @@ pub fn open(path: &Path) -> Res<Connection> {
 }
 
 pub fn init(db: &Connection) -> Res<()> {
+    // SQLite's own LIKE only ignores case for A to Z.
+    db.create_scalar_function("fold", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |c| {
+        Ok(c.get::<Option<String>>(0)?.map(|s| s.to_lowercase()))
+    })
+    .map_err(err)?;
     db.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS roots (
@@ -260,11 +265,11 @@ pub fn query(db: &Connection, q: &Query) -> Res<Page> {
         cond.push("a.style_hint IS NOT NULL".into());
     }
     for word in q.text.split_whitespace() {
-        let word = word.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let word = word.to_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         args.push(format!("%{word}%").into());
         let n = args.len();
         cond.push(format!(
-            "(a.path LIKE ?{n} ESCAPE '\\' OR a.style LIKE ?{n} ESCAPE '\\' OR EXISTS (SELECT 1 FROM tags t WHERE t.asset_id = a.id AND t.tag LIKE ?{n} ESCAPE '\\'))"
+            "(fold(a.path) LIKE ?{n} ESCAPE '\\' OR fold(a.style) LIKE ?{n} ESCAPE '\\' OR EXISTS (SELECT 1 FROM tags t WHERE t.asset_id = a.id AND fold(t.tag) LIKE ?{n} ESCAPE '\\'))"
         ));
     }
     if let Some(k) = &q.kind {

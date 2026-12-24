@@ -373,3 +373,68 @@ fn a_preview_of_an_absent_file_stays_queued() {
     scan::preview_failed(&c, id, &file, "bad").unwrap();
     assert_eq!(state(&c).0, "error");
 }
+
+#[test]
+fn search_ignores_the_case_of_accented_letters() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Ärger.png"), "x").unwrap();
+    let mut c = new_db();
+    let id = scan::add_root(&mut c, dir.path(), false).unwrap();
+    rescan(&mut c, id, dir.path());
+    assert_eq!(names(&c, text("ärger")), ["Ärger"]);
+    assert_eq!(names(&c, text("ÄRGER")), ["Ärger"]);
+}
+
+#[test]
+fn a_folder_copy_follows_links_but_not_back_into_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let (src, lib, shared) = (dir.path().join("src"), dir.path().join("lib"), dir.path().join("shared"));
+    for d in [&src, &lib, &shared] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(shared.join("t.png"), "t").unwrap();
+    let junction = |at: &Path, to: &Path| {
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+    };
+    junction(&src.join("textures"), &shared);
+    junction(&src.join("back"), dir.path());
+    junction(&src.join("self"), &src);
+    scan::copy_in(&src, &lib).unwrap();
+    assert!(lib.join("src/textures/t.png").is_file());
+    assert!(!lib.join("src/back").exists());
+}
+
+#[test]
+fn a_renamed_texture_folder_keeps_the_materials_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old");
+    fs::create_dir_all(&old).unwrap();
+    for f in ["brick_basecolor.png", "brick_normal.png"] {
+        fs::write(old.join(f), f).unwrap();
+    }
+    let mut c = new_db();
+    let root = scan::add_root(&mut c, dir.path(), false).unwrap();
+    rescan(&mut c, root, dir.path());
+    let id: i64 = c.query_row("SELECT id FROM assets WHERE kind = 'material'", [], |r| r.get(0)).unwrap();
+    db::set_tags(&mut c, id, &["wall".into()]).unwrap();
+    fs::rename(&old, dir.path().join("new")).unwrap();
+    rescan(&mut c, root, dir.path());
+    let now: i64 = c.query_row("SELECT id FROM assets WHERE kind = 'material' AND missing = 0", [], |r| r.get(0)).unwrap();
+    assert_eq!(now, id);
+    assert_eq!(db::asset(&c, id).unwrap().tags, ["wall"]);
+}
+
+#[test]
+fn dragging_a_model_takes_the_files_it_refers_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::create_dir_all(d.join("tex")).unwrap();
+    for f in ["a b.bin", "tex/c.png", "m.mtl", "wood grain.png"] {
+        fs::write(d.join(f), "x").unwrap();
+    }
+    fs::write(d.join("m.gltf"), r#"{"buffers":[{"uri":"a%20b.bin"},{"uri":"../out.bin"}],"images":[{"uri":"tex/c.png"},{"uri":"data:x"}]}"#).unwrap();
+    assert_eq!(crate::companions::with_model(&d.join("m.gltf")), [d.join("m.gltf"), d.join("a b.bin"), d.join("tex")]);
+    fs::write(d.join("m.obj"), "mtllib m.mtl\nv 0 0 0\n").unwrap();
+    fs::write(d.join("m.mtl"), "newmtl a\nmap_Kd wood grain.png\nbump -bm 1 tex/c.png\n").unwrap();
+    assert_eq!(crate::companions::with_model(&d.join("m.obj")), [d.join("m.obj"), d.join("wood grain.png"), d.join("tex"), d.join("m.mtl")]);
+}

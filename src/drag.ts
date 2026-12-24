@@ -9,6 +9,9 @@ export const dragOut = { active: false };
 export const filesOf = async (a: Asset): Promise<string[]> =>
   a.parentId ? [await pieceFile(a)] : a.kind === "material" ? (await api.maps(a.id)).map((m) => m.path) : [a.path];
 
+/** A .gltf or .obj is only part of a model, so its other files go with it. */
+const dragged = (a: Asset) => (!a.parentId && (a.ext === "gltf" || a.ext === "obj") ? api.dragFiles(a.id) : filesOf(a));
+
 /** Pointer handlers that turn a press and pull into a real file drag. */
 export function dragHandlers(get: () => { files: () => Promise<string[]>; icon: string }, say: (m: string) => void) {
   return {
@@ -42,4 +45,4 @@ export function dragHandlers(get: () => { files: () => Promise<string[]>; icon: 
 }
 /** group gives the other assets to take along when the one being dragged is part of a selection. */
 export const dragAsset = (a: Asset, say: (m: string) => void, group?: (a: Asset) => Asset[]) =>
-  dragHandlers(() => ({ files: async () => { const out: string[] = []; for (const x of group?.(a) ?? [a]) out.push(...await filesOf(x)); return out; }, icon: cacheFile(a.thumb ? a.id + "-drag.png" : "drag.png") }), say);
+  dragHandlers(() => ({ files: async () => { const out: string[] = []; for (const x of group?.(a) ?? [a]) out.push(...await dragged(x)); return [...new Set(out)]; }, icon: cacheFile(a.thumb ? a.id + "-drag.png" : "drag.png") }), say);
