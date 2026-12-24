@@ -46,6 +46,9 @@ test("parts of one assembled object are only offered", () => {
   assert.match(show(units("barrel slide frame screws", (i) => box(i * 0.9))), /^ask: /);
   assert.match(show(units("Mesh_0 Mesh_1 Mesh_2", (i) => box(i * 5))), /^ask: /);
 });
+test("Blender's default names don't split a prop by itself", () => {
+  assert.match(show(units("Cone Cone.001 Torus Torus.001 Torus.002")), /^ask: /);
+});
 test("a saved arrangement survives a changed file", () => {
   const out = reapply(units("a__Steel b__Steel c__Steel d__Wood d__Steel"), [{ name: "both", keys: ["a__Steel", "b__Steel", "gone"], tags: [] }]);
   assert.deepEqual(out.map((p) => [p.name, p.keys.length]), [["both", 2], ["c", 1], ["d", 2]]);

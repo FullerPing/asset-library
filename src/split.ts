@@ -7,7 +7,7 @@ const MATERIAL_WORDS = new Set("steel wood glass concrete metal brass fabric rub
 const PARTS = new Set("Body Deep Face Light Lights Spin Bands Glass Roof Frame Sails Rim Water Lid Tag Shine Veil Fire Lamp Pointer Vane Post Door Handle Base Wheel Wheels".split(" "));
 // Groups with only names like these are one character or container, not a collection.
 const ANATOMY = /^(left|right|upper|lower|front|back)*(body|lid|base|head|neck|torso|chest|waist|hips?|pelvis|arms?|legs?|hands?|foot|feet|door|handle|wheels?)?[lr]?$/i;
-const GENERIC = /^(mesh|object|cube|cylinder|sphere|plane|node|geometry|group|polysurface|defaultmaterial|material|circle|icosphere)[\s_.-]*\d*$/i;
+const GENERIC = /^(mesh|object|cube|cylinder|sphere|plane|node|geometry|group|polysurface|defaultmaterial|material|circle|icosphere|cone|torus|grid|curve|suzanne)[\s_.-]*\d*$/i;
 
 const clean = (n: string) => n.replace(/\.\d{3,}$/, "");
 const mostly = (list: unknown[], ok: number) => ok >= 2 && ok >= list.length * 0.6;
