@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Scanning large folders is much faster, and folders that haven't changed are no longer worked through again at every start.
+
 ## 0.4.3
 
 - With several Blenders open, you choose which one gets the assets. A Blender that isn't linked yet is pointed out instead of skipped.

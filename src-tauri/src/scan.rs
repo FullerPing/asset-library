@@ -1,8 +1,8 @@
 //! Finding files on disk and copying them into the managed library.
 use crate::db::{err, Res};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Params, Row};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -101,54 +101,101 @@ pub fn preview_failed(db: &Connection, id: i64, path: &Path, message: &str) -> R
     .map_err(err)
 }
 
+/// Runs a statement that is used for many files, so it is only prepared once.
+fn run(db: &Connection, sql: &str, params: impl Params) -> Res<usize> {
+    db.prepare_cached(sql).and_then(|mut st| st.execute(params)).map_err(err)
+}
+
+/// Marks a folder as fully matched up. What counts as a material or a preview can differ between versions,
+/// so each version goes through every folder once.
+const SYNCED: &str = env!("CARGO_PKG_VERSION");
+
+/// What the index holds about a file.
+struct Known {
+    id: i64,
+    root: i64,
+    size: i64,
+    mtime: i64,
+    missing: bool,
+}
+impl Known {
+    fn read(r: &Row) -> rusqlite::Result<Known> {
+        Ok(Known { id: r.get(0)?, root: r.get(1)?, size: r.get(2)?, mtime: r.get(3)?, missing: r.get(4)? })
+    }
+}
+
 /// Brings the index in line with what is on disk. Vanished files are hidden, not deleted, so their
-/// tags survive if they return or turn up in another folder.
+/// tags survive if they return or turn up in another folder. When the index already matches the disk,
+/// that is all there is to it.
 pub fn sync(db: &mut Connection, root_id: i64, found: &[Found]) -> Res<()> {
     let tx = db.transaction().map_err(err)?;
-    let before: Vec<(i64, String)> = {
-        let mut st = tx.prepare("SELECT id, path FROM assets WHERE root_id = ? AND parent_id IS NULL AND kind <> 'material'").map_err(err)?;
-        let rows = st.query_map([root_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    let (managed, synced): (bool, Option<String>) =
+        tx.query_row("SELECT managed, synced FROM roots WHERE id = ?", [root_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    let mut changed = synced.as_deref() != Some(SYNCED);
+    // Keyed the way SQLite compares paths, which only ignores case for A to Z.
+    let before: HashMap<String, (String, Known)> = {
+        let mut st = tx
+            .prepare("SELECT id, root_id, size, mtime, missing, path FROM assets WHERE root_id = ? AND parent_id IS NULL AND kind <> 'material'")
+            .map_err(err)?;
+        let rows = st
+            .query_map([root_id], |r| {
+                let path: String = r.get(5)?;
+                Ok((path.to_ascii_lowercase(), (path, Known::read(r)?)))
+            })
+            .map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let on_disk: HashSet<String> = found.iter().map(|f| f.path.to_lowercase()).collect();
-    for (id, path) in before {
-        if !on_disk.contains(&path.to_lowercase()) {
-            tx.execute("UPDATE assets SET missing = 1 WHERE id = ?", [id]).map_err(err)?;
+    for (path, k) in before.values() {
+        if !k.missing && !on_disk.contains(&path.to_lowercase()) {
+            run(&tx, "UPDATE assets SET missing = 1 WHERE id = ?", [k.id])?;
+            changed = true;
         }
     }
-    let managed: bool = tx.query_row("SELECT managed FROM roots WHERE id = ?", [root_id], |r| r.get(0)).map_err(err)?;
     for f in found {
-        let known: Option<(i64, i64, i64)> = tx
-            .query_row("SELECT id, size, mtime FROM assets WHERE path = ?", [&f.path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .optional()
-            .map_err(err)?;
-        if let Some((id, size, mtime)) = known {
-            if size == f.size && mtime == f.mtime {
-                tx.execute("UPDATE assets SET missing = 0 WHERE id = ?", [id]).map_err(err)?;
-            } else {
-                tx.execute(
+        let elsewhere;
+        let known = match before.get(&f.path.to_ascii_lowercase()) {
+            Some((_, k)) => Some(k),
+            None => {
+                elsewhere = tx
+                    .prepare_cached("SELECT id, root_id, size, mtime, missing FROM assets WHERE path = ?")
+                    .and_then(|mut st| st.query_row([&f.path], Known::read).optional())
+                    .map_err(err)?;
+                elsewhere.as_ref()
+            }
+        };
+        if let Some(k) = known {
+            if k.size != f.size || k.mtime != f.mtime {
+                run(
+                    &tx,
                     "UPDATE assets SET missing = 0, size = ?, mtime = ?, status = 'pending', error = NULL, attempts = 0, model_src = NULL WHERE id = ?",
-                    params![f.size, f.mtime, id],
-                )
-                .map_err(err)?;
+                    params![f.size, f.mtime, k.id],
+                )?;
+                changed = true;
+            } else if k.missing {
+                run(&tx, "UPDATE assets SET missing = 0 WHERE id = ?", [k.id])?;
+                changed = true;
             }
             // The managed library may sit inside an added folder. Its files are its own.
-            if managed {
-                tx.execute("UPDATE assets SET root_id = ? WHERE id = ?", [root_id, id]).map_err(err)?;
+            if managed && k.root != root_id {
+                run(&tx, "UPDATE assets SET root_id = ? WHERE id = ?", [root_id, k.id])?;
+                changed = true;
             }
             continue;
         }
-        let moved = moved_from(&tx, f)?;
-        if let Some(id) = moved {
-            tx.execute("UPDATE assets SET missing = 0, path = ?, root_id = ? WHERE id = ?", params![f.path, root_id, id])
-                .map_err(err)?;
+        changed = true;
+        if let Some(id) = moved_from(&tx, f)? {
+            run(&tx, "UPDATE assets SET missing = 0, path = ?, root_id = ? WHERE id = ?", params![f.path, root_id, id])?;
         } else {
-            tx.execute(
+            run(
+                &tx,
                 "INSERT INTO assets (root_id, path, name, ext, kind, size, mtime) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 params![root_id, f.path, f.name, f.ext, f.kind, f.size, f.mtime],
-            )
-            .map_err(err)?;
+            )?;
         }
+    }
+    if !changed {
+        return Ok(());
     }
     sync_materials(&tx, root_id)?;
     // Pieces go wherever their file goes.
@@ -158,6 +205,7 @@ pub fn sync(db: &mut Connection, root_id: i64, found: &[Found]) -> Res<()> {
         [root_id],
     )
     .map_err(err)?;
+    tx.execute("UPDATE roots SET synced = ? WHERE id = ?", params![SYNCED, root_id]).map_err(err)?;
     tx.commit().map_err(err)
 }
 
@@ -230,17 +278,35 @@ pub fn in_out_folder(root: &Path, path: &Path) -> bool {
     folders(root, path).last().is_some_and(|f| f == "out")
 }
 
-/// True for textures painted for one particular model, which mean nothing without it. `models` holds
-/// the name (in lower case) and folder of every model in the same library folder.
-fn is_model_texture(root: &Path, path: &Path, name: &str, models: &[(String, PathBuf)]) -> bool {
+/// The models in a library folder, stored so that a texture's model is looked up instead of searched for.
+#[derive(Default)]
+struct Models {
+    names: HashSet<String>,
+    /// For each folder, every run of two or more words in its models' names, joined by spaces.
+    runs: HashMap<PathBuf, HashSet<String>>,
+}
+impl Models {
+    fn add(&mut self, name: &str, dir: &Path) {
+        self.names.insert(name.to_lowercase());
+        let words = words(name);
+        let runs = self.runs.entry(dir.to_path_buf()).or_default();
+        for start in 0..words.len() {
+            for end in start + 2..=words.len() {
+                runs.insert(words[start..end].join(" "));
+            }
+        }
+    }
+}
+
+/// True for textures painted for one particular model, which mean nothing without it.
+fn is_model_texture(root: &Path, path: &Path, name: &str, models: &Models) -> bool {
     let folders = folders(root, path);
-    let named = |n: &str| models.iter().any(|m| m.0 == n.to_lowercase());
+    let named = |n: &str| models.names.contains(&n.to_lowercase());
     // Maps for "axe_steel" also belong to a "retopo_axe_steel_3d" beside them or one folder up.
     let dir = path.parent().unwrap_or(root);
     let beside = |base: &str| {
-        let base = words(base);
-        base.len() > 1
-            && models.iter().any(|m| (m.1 == dir || Some(m.1.as_path()) == dir.parent()) && words(&m.0).windows(base.len()).any(|w| w == base))
+        let base = words(base).join(" ");
+        [Some(dir), dir.parent()].into_iter().flatten().any(|d| models.runs.get(d).is_some_and(|r| r.contains(&base)))
     };
     map_of(name).is_some_and(|m| beside(&m.0))
         || folders.iter().any(|f| f.ends_with(".fbm") || words(f).iter().any(|w| w == "mesh" || w == "meshes"))
@@ -305,17 +371,17 @@ fn sync_materials(tx: &Connection, root_id: i64) -> Res<()> {
     };
     let root: String = tx.query_row("SELECT path FROM roots WHERE id = ?", [root_id], |r| r.get(0)).map_err(err)?;
     let root = Path::new(&root);
-    let models: Vec<(String, PathBuf)> = {
+    let mut models = Models::default();
+    {
         let mut st = tx
             .prepare("SELECT name, path FROM assets WHERE root_id = ? AND kind = 'model' AND missing = 0 AND parent_id IS NULL")
             .map_err(err)?;
-        let rows = st.query_map([root_id], |r| {
-                let path: String = r.get(1)?;
-                Ok((r.get::<_, String>(0)?.to_lowercase(), Path::new(&path).parent().unwrap_or(Path::new("")).to_path_buf()))
-            })
-            .map_err(err)?;
-        rows.collect::<Result<_, _>>().map_err(err)?
-    };
+        let mut rows = st.query([root_id]).map_err(err)?;
+        while let Some(r) = rows.next().map_err(err)? {
+            let (name, path): (String, String) = (r.get(0).map_err(err)?, r.get(1).map_err(err)?);
+            models.add(&name, Path::new(&path).parent().unwrap_or(Path::new("")));
+        }
+    }
     let frames = frames(root, &images.iter().map(|i| (i.0, i.1.as_str(), i.2.as_str())).collect::<Vec<_>>());
     let mut sets: BTreeMap<String, (String, Vec<Map>, bool)> = BTreeMap::new();
     for (id, path, name, size, mtime, alpha) in images {
@@ -324,13 +390,12 @@ fn sync_materials(tx: &Connection, root_id: i64) -> Res<()> {
         // Model textures still form a set below, which is then hidden as well.
         let of_model = is_model_texture(root, file, &name, &models);
         let hide = preview || of_model || frames.contains(&id);
-        tx.execute("UPDATE assets SET preview = ?1 WHERE id = ?2 AND preview <> ?1", params![hide, id]).map_err(err)?;
+        run(tx, "UPDATE assets SET preview = ?1 WHERE id = ?2 AND preview <> ?1", params![hide, id])?;
         if preview {
             continue;
         }
         let Some((base, kind)) = map_of(&name) else { continue };
-        tx.execute("UPDATE assets SET map_base = ?1, map_type = ?2 WHERE id = ?3 AND (map_base IS NOT ?1 OR map_type IS NOT ?2)", params![base, kind, id])
-            .map_err(err)?;
+        run(tx, "UPDATE assets SET map_base = ?1, map_type = ?2 WHERE id = ?3 AND (map_base IS NOT ?1 OR map_type IS NOT ?2)", params![base, kind, id])?;
         let dir = Path::new(&path).parent().unwrap_or(Path::new(""));
         let key = format!("{}#material", dir.join(&base).to_string_lossy());
         let set = sets.entry(key.to_lowercase()).or_insert_with(|| (key, vec![], false));
@@ -346,25 +411,28 @@ fn sync_materials(tx: &Connection, root_id: i64) -> Res<()> {
         let size: i64 = maps.iter().map(|m| m.size).sum();
         let mtime = maps.iter().map(|m| m.mtime).max().unwrap_or(0);
         // The same maps under a new folder name are the same material, with its tags.
-        tx.execute(
+        run(
+            tx,
             "UPDATE OR IGNORE assets SET path = ?1, root_id = ?2 WHERE kind = 'material' AND name = ?3 AND id IN (SELECT set_id FROM assets WHERE id = ?4)",
             params![path, root_id, name, maps[0].id],
-        )
-        .map_err(err)?;
-        tx.execute(
+        )?;
+        run(
+            tx,
             "INSERT INTO assets (root_id, path, name, ext, kind, size, mtime) VALUES (?1, ?2, ?3, 'maps', 'material', ?4, ?5)
              ON CONFLICT(path) DO UPDATE SET missing = 0, root_id = ?1, size = ?4, mtime = ?5,
              status = CASE WHEN size = ?4 AND mtime = ?5 THEN status ELSE 'pending' END, attempts = CASE WHEN size = ?4 AND mtime = ?5 THEN attempts ELSE 0 END",
             params![root_id, path, name, size, mtime],
-        )
-        .map_err(err)?;
-        let id: i64 = tx.query_row("SELECT id FROM assets WHERE path = ?", [&path], |r| r.get(0)).map_err(err)?;
-        tx.execute("UPDATE assets SET preview = ?1 WHERE id = ?2 AND preview <> ?1", params![of_model, id]).map_err(err)?;
+        )?;
+        let id: i64 = tx
+            .prepare_cached("SELECT id FROM assets WHERE path = ?")
+            .and_then(|mut st| st.query_row([&path], |r| r.get(0)))
+            .map_err(err)?;
+        run(tx, "UPDATE assets SET preview = ?1 WHERE id = ?2 AND preview <> ?1", params![of_model, id])?;
         members.extend(maps.iter().map(|m| (m.id, id)));
     }
     tx.execute("UPDATE assets SET set_id = NULL WHERE root_id = ? AND set_id IS NOT NULL", [root_id]).map_err(err)?;
     for (map, set) in members {
-        tx.execute("UPDATE assets SET set_id = ? WHERE id = ?", [set, map]).map_err(err)?;
+        run(tx, "UPDATE assets SET set_id = ? WHERE id = ?", [set, map])?;
     }
     Ok(())
 }
