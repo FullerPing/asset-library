@@ -334,6 +334,64 @@ fn a_move_keeps_tags_even_if_the_new_folder_is_scanned_first() {
 }
 
 #[test]
+fn an_unchanged_folder_is_not_gone_through_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    fs::create_dir_all(&b).unwrap();
+    fs::create_dir_all(&a).unwrap();
+    for f in ["brick_color.png", "brick_normal.png", "wood_color.png", "wood_normal.png"] {
+        fs::write(a.join(f), f).unwrap();
+    }
+    let mut c = new_db();
+    let root = scan::add_root(&mut c, &a, false).unwrap();
+    let other = scan::add_root(&mut c, &b, false).unwrap();
+    rescan(&mut c, root, &a);
+    let writes = |c: &Connection| -> i64 { c.query_row("SELECT total_changes()", [], |r| r.get(0)).unwrap() };
+    let materials = |c: &Connection| names(c, db::Query { kind: Some("material".into()), ..Default::default() });
+    assert_eq!(materials(&c), ["brick", "wood"]);
+    let before = writes(&c);
+    rescan(&mut c, root, &a);
+    assert_eq!(writes(&c), before);
+
+    // A preview worker noticed that the file was gone before the scan did.
+    let id: i64 = c.query_row("SELECT id FROM assets WHERE name = 'brick_normal'", [], |r| r.get(0)).unwrap();
+    fs::remove_file(a.join("brick_normal.png")).unwrap();
+    scan::preview_failed(&c, id, &a.join("brick_normal.png"), "no").unwrap();
+    rescan(&mut c, root, &a);
+    assert_eq!(materials(&c), ["wood"]);
+
+    // The folder a file moved to was scanned first.
+    fs::rename(a.join("wood_normal.png"), b.join("wood_normal.png")).unwrap();
+    rescan(&mut c, other, &b);
+    rescan(&mut c, root, &a);
+    assert!(materials(&c).is_empty());
+
+    // Another version may sort files differently.
+    c.execute("UPDATE roots SET synced = '0.0.1'", []).unwrap();
+    let before = writes(&c);
+    rescan(&mut c, root, &a);
+    assert!(writes(&c) > before);
+}
+
+#[test]
+fn a_library_from_an_older_version_is_gone_through_once() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("rock.png"), "rock").unwrap();
+    let mut c = new_db();
+    let root = scan::add_root(&mut c, dir.path(), false).unwrap();
+    rescan(&mut c, root, dir.path());
+    let id: i64 = c.query_row("SELECT id FROM assets", [], |r| r.get(0)).unwrap();
+    db::set_tags(&mut c, id, &["keep".into()]).unwrap();
+    c.execute_batch("DROP TRIGGER assets_unsynced; ALTER TABLE roots DROP COLUMN synced; PRAGMA user_version = 5;").unwrap();
+    db::init(&c).unwrap();
+    let synced = |c: &Connection| -> Option<String> { c.query_row("SELECT synced FROM roots", [], |r| r.get(0)).unwrap() };
+    assert_eq!(synced(&c), None);
+    rescan(&mut c, root, dir.path());
+    assert!(synced(&c).is_some());
+    assert_eq!(db::asset(&c, id).unwrap().tags, ["keep"]);
+}
+
+#[test]
 fn managed_library_inside_an_added_folder_owns_its_files() {
     let dir = tempfile::tempdir().unwrap();
     let lib = dir.path().join("lib");

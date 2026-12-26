@@ -111,6 +111,23 @@ pub fn init(db: &Connection) -> Res<()> {
         // The user's own name for a project. The folder on disk keeps its name.
         db.execute_batch("BEGIN; ALTER TABLE roots ADD COLUMN label TEXT; PRAGMA user_version = 5; COMMIT;").map_err(err)?;
     }
+    if version < 6 {
+        // synced says that a folder's files are matched up, so a scan that finds nothing new can stop there.
+        // It is cleared as soon as a file is hidden or moves, or turns out to be a render in an "out" folder.
+        db.execute_batch(
+            "BEGIN;
+            ALTER TABLE roots ADD COLUMN synced TEXT;
+            CREATE TRIGGER assets_unsynced AFTER UPDATE OF root_id, path, missing, alpha ON assets
+            WHEN old.parent_id IS NULL AND old.kind <> 'material' AND (old.root_id <> new.root_id OR old.path <> new.path
+                OR old.missing <> new.missing OR (old.alpha IS NOT new.alpha AND new.path LIKE '%\\out\\%'))
+            BEGIN
+                UPDATE roots SET synced = NULL WHERE id IN (old.root_id, new.root_id) AND synced IS NOT NULL;
+            END;
+            PRAGMA user_version = 6;
+            COMMIT;",
+        )
+        .map_err(err)?;
+    }
     Ok(())
 }
 
